@@ -384,7 +384,7 @@ function App() {
               <div className="road-lines"/>
             </div>
             <div className="floating-tag"><Sparkles size={15}/> YOUR MOMENT, FOUND</div>
-            <div className="floating-number"><b>42.195</b><span>KM OF MEMORIES</span></div>
+            <div className="floating-number"><b>ALL EVENTS</b><span>EVERY MOMENT · ONE PLACE</span></div>
           </div>
         </section>
 

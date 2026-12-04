@@ -143,3 +143,8 @@ Starter code: MIT. Third-party packages and model weights retain their own licen
 ## Photographer Google Drive links
 
 The Admin Dashboard offers **both** manual upload and Google Drive Auto Import. For manual upload, download the photographer's folder/ZIP, extract it, and select the images. For automatic import, configure the Supabase Edge Function and Google Service Account using the steps in [SETUP.md](./SETUP.md#google-drive-auto-import-both-upload-methods-are-supported). Share each photographer folder with the Service Account email as Viewer, then paste its folder URL in Admin. Drive credentials stay in Supabase secrets, not the public frontend.
+
+
+## Deployment status
+
+This repository publishes the production site from the Vite `dist` build using the GitHub Actions workflow in `.github/workflows/deploy.yml`. In **Settings → Pages**, the deployment source must be **GitHub Actions**.

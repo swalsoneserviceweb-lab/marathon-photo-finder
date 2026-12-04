@@ -331,11 +331,11 @@ export async function findMatchingPhotos(
           photo: photo.caption || photo.storage_path,
           facesDetected: descriptors.length,
           bestDistance: bestDistance === null ? 'No face detected' : bestDistance.toFixed(4),
-          result: bestDistance !== null && bestDistance <= 0.58 ? 'MATCH' : 'NOT MATCHED',
+          result: bestDistance !== null && bestDistance <= 0.524 ? 'MATCH' : 'NOT MATCHED',
           source: fromCache ? 'IndexedDB cache' : 'analysed'
         }
 
-        if (bestDistance !== null && bestDistance <= 0.58) {
+        if (bestDistance !== null && bestDistance <= 0.524) {
           matches.push({ ...photo, matchDistance: bestDistance })
         }
       } catch (error) {

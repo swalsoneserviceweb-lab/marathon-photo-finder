@@ -1,0 +1,540 @@
+
+import React, { useEffect, useMemo, useState } from 'react'
+import {
+  Activity, ArrowRight, CalendarDays, Camera, CheckCircle2, Download, Images, LockKeyhole, LogOut,
+  Menu, Search, ShieldCheck, Sparkles, Upload, X, HardDrive, FolderInput, CircleHelp, ChevronDown,
+  Link2
+} from 'lucide-react'
+import JSZip from 'jszip'
+import { isConfigured, supabase } from './supabase'
+import { findMatchingPhotos, getSelfieDescriptor, loadFaceModels } from './faceSearch'
+
+const dateLabel = value => value
+  ? new Date(`${value}T00:00:00`).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+  : 'Date to be announced'
+
+function App() {
+  const [events, setEvents] = useState([])
+  const [selectedEvent, setSelectedEvent] = useState('')
+  const [photos, setPhotos] = useState([])
+  const [loadingEvents, setLoadingEvents] = useState(true)
+  const [loadingPhotos, setLoadingPhotos] = useState(false)
+  const [selfie, setSelfie] = useState(null)
+  const [consent, setConsent] = useState(false)
+  const [matches, setMatches] = useState([])
+  const [searching, setSearching] = useState(false)
+  const [progress, setProgress] = useState({ checked: 0, total: 0 })
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+  const [adminOpen, setAdminOpen] = useState(false)
+  const [session, setSession] = useState(null)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [adminMessage, setAdminMessage] = useState('')
+  const [shareLinkMessage, setShareLinkMessage] = useState('')
+  const [sharedEventSlug] = useState(() => new URLSearchParams(window.location.search).get('event'))
+  const [newEvent, setNewEvent] = useState({ name: '', slug: '', event_date: '', location: '', description: '' })
+  const [uploadFiles, setUploadFiles] = useState([])
+  const [uploading, setUploading] = useState(false)
+  const [driveFolderLink, setDriveFolderLink] = useState('')
+  const [driveImporting, setDriveImporting] = useState(false)
+  const [deletingAllPhotos, setDeletingAllPhotos] = useState(false)
+  const [driveProgress, setDriveProgress] = useState({ imported: 0, skipped: 0 })
+  const [mobileMenu, setMobileMenu] = useState(false)
+  const [downloadingMatches, setDownloadingMatches] = useState(false)
+
+  const event = useMemo(() => events.find(item => item.id === selectedEvent), [events, selectedEvent])
+
+  useEffect(() => {
+    if (!isConfigured) { setLoadingEvents(false); return }
+    refreshEvents()
+    supabase.auth.getSession().then(({ data }) => setSession(data.session))
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => setSession(next))
+    return () => listener.subscription.unsubscribe()
+  }, [])
+
+  async function refreshEvents() {
+    setLoadingEvents(true)
+    const { data, error: queryError } = await supabase.from('events')
+      .select('*').eq('is_published', true).order('event_date', { ascending: false })
+    if (queryError) setError(queryError.message)
+    else {
+      setEvents(data || [])
+
+      // Customer share links must open only the event named in the URL.
+      if (sharedEventSlug) {
+        const linkedEvent = (data || []).find(item => item.slug === sharedEventSlug)
+        if (linkedEvent) {
+          setSelectedEvent(linkedEvent.id)
+          setError('')
+        } else {
+          setSelectedEvent('')
+          setError('This event link is invalid or the event is no longer published. Please contact the event organizer.')
+        }
+      } else if (data?.length && !selectedEvent) {
+        setSelectedEvent(data[0].id)
+      }
+    }
+    setLoadingEvents(false)
+  }
+
+  useEffect(() => {
+    if (!selectedEvent || !supabase) {
+      setPhotos([])
+      setLoadingPhotos(false)
+      return
+    }
+    let active = true
+    ;(async () => {
+      setLoadingPhotos(true)
+      setMatches([])
+      const { data, error: queryError } = await supabase.from('photos')
+        .select('id,event_id,storage_path,caption,created_at')
+        .eq('event_id', selectedEvent).order('created_at', { ascending: false })
+      if (!active) return
+      if (queryError) setError(queryError.message)
+      else setPhotos(data || [])
+      setLoadingPhotos(false)
+    })()
+    return () => { active = false }
+  }, [selectedEvent])
+
+  function publicPhotoUrl(photo) {
+    return supabase.storage.from('race-photos').getPublicUrl(photo.storage_path).data.publicUrl
+  }
+
+  async function runSearch() {
+    setError('')
+    setMatches([])
+    if (!selfie || !selectedEvent) return setError('Please choose an event and upload a selfie.')
+    if (!consent) return setError('Please confirm that you are searching for your own photos.')
+    if (!photos.length) return setError('There are no photos in this event yet.')
+    setSearching(true)
+    try {
+      await loadFaceModels(setStatus)
+      setStatus('Reading your selfie in this browser…')
+      const descriptor = await getSelfieDescriptor(selfie)
+      setStatus('Comparing against event photos…')
+      const found = await findMatchingPhotos(descriptor, photos, publicPhotoUrl, setProgress)
+      setMatches(found)
+      setStatus(found.length ? `Found ${found.length} possible match(es).` : 'No likely matches found. Try a clearer selfie.')
+    } catch (e) {
+      setError(e.message || 'Face search failed. Please try again.')
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  function resetSearch() {
+    setSelfie(null); setMatches([]); setConsent(false); setStatus(''); setError('')
+    setProgress({ checked: 0, total: 0 })
+  }
+
+  async function downloadAllMatches() {
+    if (!matches.length || downloadingMatches) return
+
+    setDownloadingMatches(true)
+    setError('')
+    setStatus('Preparing ZIP download…')
+
+    try {
+      const zip = new JSZip()
+
+      for (let i = 0; i < matches.length; i++) {
+        const photo = matches[i]
+        setStatus(`Downloading photo ${i + 1} of ${matches.length}…`)
+
+        const response = await fetch(publicPhotoUrl(photo))
+        if (!response.ok) {
+          throw new Error(`Could not download photo: ${photo.caption || photo.id}`)
+        }
+
+        const blob = await response.blob()
+        const extension = blob.type.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg'
+        const safeName = (photo.caption || 'race-photo')
+          .replace(/\.[^/.]+$/, '')
+          .replace(/[^a-z0-9_-]/gi, '-')
+          .slice(0, 60)
+
+        zip.file(
+          `${String(i + 1).padStart(3, '0')}-${safeName}.${extension}`,
+          blob
+        )
+      }
+
+      setStatus('Creating ZIP file…')
+      const zipBlob = await zip.generateAsync({ type: 'blob' })
+      const url = URL.createObjectURL(zipBlob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `stride-snap-matches-${new Date().toISOString().slice(0, 10)}.zip`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+
+      setStatus(`Successfully downloaded ${matches.length} photos as ZIP.`)
+    } catch (e) {
+      setError(`Bulk download failed: ${e.message || 'Unknown error'}`)
+    } finally {
+      setDownloadingMatches(false)
+    }
+  }
+
+  async function copyEventShareLink() {
+    if (!event) return
+
+    const url = new URL(window.location.href)
+    url.searchParams.set('event', event.slug)
+    url.hash = 'find'
+
+    try {
+      await navigator.clipboard.writeText(url.toString())
+      setShareLinkMessage('Customer Share Link copied successfully!')
+    } catch (e) {
+      window.prompt('Copy this Customer Share Link:', url.toString())
+      setShareLinkMessage('Please copy the link above.')
+    }
+  }
+
+  async function signIn(eventObject) {
+    eventObject.preventDefault()
+    setAdminMessage('')
+    const { error: authError } = await supabase.auth.signInWithPassword({ email, password })
+    setAdminMessage(authError ? authError.message : 'Signed in.')
+  }
+
+  async function signOut() {
+    await supabase.auth.signOut()
+    setAdminMessage('Signed out.')
+  }
+
+  async function createEvent(eventObject) {
+    eventObject.preventDefault()
+    const payload = { ...newEvent, event_date: newEvent.event_date || null, is_published: true }
+    const { error: insertError } = await supabase.from('events').insert(payload)
+    if (insertError) setAdminMessage(insertError.message)
+    else {
+      setAdminMessage('Event created and published.')
+      setNewEvent({ name: '', slug: '', event_date: '', location: '', description: '' })
+      await refreshEvents()
+    }
+  }
+
+  async function uploadPhotos() {
+    if (!event || !uploadFiles.length) return
+    setUploading(true); setAdminMessage('')
+    let uploaded = 0
+    for (const file of uploadFiles) {
+      if (!file.type.startsWith('image/')) continue
+      const safeName = file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+      const path = `${event.id}/${crypto.randomUUID()}-${safeName}`
+      const { error: storageError } = await supabase.storage.from('race-photos').upload(path, file, {
+        cacheControl: '3600', upsert: false, contentType: file.type
+      })
+      if (storageError) { setAdminMessage(`Upload stopped: ${storageError.message}`); break }
+      const { error: rowError } = await supabase.from('photos').insert({
+        event_id: event.id, storage_path: path, caption: file.name
+      })
+      if (rowError) {
+        await supabase.storage.from('race-photos').remove([path])
+        setAdminMessage(`Photo record failed: ${rowError.message}`); break
+      }
+      uploaded += 1
+    }
+    setUploading(false); setUploadFiles([])
+    if (uploaded) setAdminMessage(`${uploaded} photo(s) uploaded.`)
+    const { data } = await supabase.from('photos').select('id,event_id,storage_path,caption,created_at')
+      .eq('event_id', selectedEvent).order('created_at', { ascending: false })
+    setPhotos(data || [])
+  }
+
+  async function importDriveFolder() {
+    if (!event || !driveFolderLink.trim()) return
+    setDriveImporting(true)
+    setAdminMessage('Connecting to Google Drive…')
+    setDriveProgress({ imported: 0, skipped: 0 })
+    let pageToken = null
+    let imported = 0
+    let skipped = 0
+    try {
+      do {
+        const { data, error: importError } = await supabase.functions.invoke('drive-import', {
+          body: { event_id: event.id, folder_url: driveFolderLink.trim(), page_token: pageToken }
+        })
+        if (importError) throw new Error(importError.message || 'Drive import failed.')
+        if (data?.error) throw new Error(data.error)
+        imported += Number(data?.imported || 0)
+        skipped += Number(data?.skipped || 0)
+        pageToken = data?.next_page_token || null
+        setDriveProgress({ imported, skipped })
+        setAdminMessage(`Importing from Google Drive… ${imported} added, ${skipped} skipped.`)
+      } while (pageToken)
+      setAdminMessage(`Google Drive import complete: ${imported} photo(s) added, ${skipped} skipped.`)
+      const { data } = await supabase.from('photos').select('id,event_id,storage_path,caption,created_at')
+        .eq('event_id', selectedEvent).order('created_at', { ascending: false })
+      setPhotos(data || [])
+      setDriveFolderLink('')
+    } catch (e) {
+      setAdminMessage(`Drive import stopped: ${e.message}`)
+    } finally {
+      setDriveImporting(false)
+    }
+  }
+
+  async function deletePhoto(photo) {
+    if (!confirm('Delete this photo permanently?')) return
+    const { error: storageError } = await supabase.storage.from('race-photos').remove([photo.storage_path])
+    if (storageError) return setAdminMessage(storageError.message)
+    const { error: rowError } = await supabase.from('photos').delete().eq('id', photo.id)
+    if (rowError) setAdminMessage(rowError.message)
+    else {
+      setPhotos(list => list.filter(item => item.id !== photo.id))
+      setAdminMessage('Photo deleted.')
+    }
+  }
+
+  async function deleteAllEventPhotos() {
+    if (!event || deletingAllPhotos) return
+    const confirmation = window.prompt(
+      `ဒီ Event ထဲက ဓာတ်ပုံအားလုံးကို အပြီးဖျက်ရန် Event အမည်ကို အတိအကျ ရိုက်ထည့်ပါ:\n${event.name}`
+    )
+    if (confirmation !== event.name) {
+      if (confirmation !== null) setAdminMessage('Event အမည် မကိုက်ညီပါ။ ဖျက်ခြင်းကို ပယ်ဖျက်လိုက်ပါတယ်။')
+      return
+    }
+    if (!window.confirm(`“${event.name}” ထဲက ဓာတ်ပုံအားလုံးကို အပြီးဖျက်မှာ သေချာပါသလား။ Event ကိုတော့ မဖျက်ပါဘူး။`)) return
+
+    setDeletingAllPhotos(true)
+    setAdminMessage('ဓာတ်ပုံများကို ဖျက်နေပါတယ်…')
+    let deleted = 0
+    try {
+      while (true) {
+        // Always fetch the first page because each successful batch is removed.
+        const { data: batch, error: listError } = await supabase.from('photos')
+          .select('id,storage_path').eq('event_id', event.id).limit(100)
+        if (listError) throw listError
+        if (!batch?.length) break
+
+        const paths = batch.map(photo => photo.storage_path).filter(Boolean)
+        if (paths.length) {
+          const { error: storageError } = await supabase.storage.from('race-photos').remove(paths)
+          if (storageError) throw storageError
+        }
+
+        const ids = batch.map(photo => photo.id)
+        const { error: rowsError } = await supabase.from('photos').delete().in('id', ids)
+        if (rowsError) throw rowsError
+
+        deleted += batch.length
+        setAdminMessage(`ဖျက်ပြီး: ${deleted} ပုံ…`)
+      }
+
+      setPhotos([])
+      setMatches([])
+      setAdminMessage(`${event.name} ထဲက ဓာတ်ပုံ ${deleted} ပုံကို ဖျက်ပြီးပါပြီ။ Event ကို မဖျက်ထားပါ။`)
+    } catch (e) {
+      setAdminMessage(`ဖျက်ခြင်း ရပ်သွားပါတယ်။ ${deleted} ပုံ ဖျက်ပြီးပါပြီ။ ကျန်တာတွေကို ပြန်စစ်ပါ။ ${e.message || ''}`)
+      const { data } = await supabase.from('photos')
+        .select('id,event_id,storage_path,caption,created_at')
+        .eq('event_id', event.id).order('created_at', { ascending: false })
+      setPhotos(data || [])
+    } finally {
+      setDeletingAllPhotos(false)
+    }
+  }
+
+  const isAdmin = session?.user?.app_metadata?.role === 'admin'
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="#" onClick={resetSearch}>
+          <span className="brand-mark"><Activity size={21}/></span>
+          <span>stride<span className="brand-accent">snap</span><small>MARATHON PHOTO FINDER</small></span>
+        </a>
+        <nav className={mobileMenu ? 'nav-links open' : 'nav-links'}>
+          <a href="#find" onClick={() => setMobileMenu(false)}>Find my photos</a>
+          <a href="#how" onClick={() => setMobileMenu(false)}>How it works</a>
+          <button className="nav-admin" onClick={() => { setAdminOpen(true); setMobileMenu(false) }}>
+            <LockKeyhole size={15}/> Admin
+          </button>
+        </nav>
+        <button className="mobile-toggle" onClick={() => setMobileMenu(v => !v)} aria-label="Toggle menu">
+          {mobileMenu ? <X/> : <Menu/>}
+        </button>
+      </header>
+
+      <main>
+        <section className="hero">
+          <div className="hero-glow glow-one"/><div className="hero-glow glow-two"/>
+          <div className="hero-content">
+            <div className="eyebrow"><span className="live-dot"/> YOUR RACE. YOUR MOMENT. YOUR PHOTOS.</div>
+            <h1>Every stride has<br/><em>a story.</em></h1>
+            <p className="hero-copy">Find the moments you ran for. Upload a selfie and discover your race-day photos in seconds.</p>
+            <a className="primary-button hero-button" href="#find">Find my photos <ArrowRight size={18}/></a>
+            <div className="hero-proof"><ShieldCheck size={16}/> Your selfie is processed on this device</div>
+          </div>
+          <div className="hero-art" aria-hidden="true">
+            <div className="photo-stack stack-back"><div className="runner-silhouette">RUN</div></div>
+            <div className="photo-stack stack-front">
+              <div className="photo-label"><span>RACE DAY</span><b>01 / FINISH LINE</b></div>
+              <div className="sun-disc"/>
+              <div className="runner runner-a"/><div className="runner runner-b"/>
+              <div className="road-lines"/>
+            </div>
+            <div className="floating-tag"><Sparkles size={15}/> YOUR MOMENT, FOUND</div>
+            <div className="floating-number"><b>42.195</b><span>KM OF MEMORIES</span></div>
+          </div>
+        </section>
+
+        <section className="search-section section-wrap" id="find">
+          <div className="section-heading">
+            <div><div className="eyebrow dark-eyebrow">THE FINISH LINE IS JUST THE BEGINNING</div><h2>Find your <em>race photos.</em></h2></div>
+            <p>One selfie. One event. All the moments that matter.</p>
+          </div>
+
+          {!isConfigured ? <div className="setup-notice"><CircleHelp/><div><b>Connect your Supabase project to go live.</b><span>Follow SETUP.md in the project folder, then add your project URL and anon key to the .env file.</span></div></div> : null}
+          {error && <div className="alert error-alert">{error}</div>}
+
+          <div className="finder-grid">
+            <div className="finder-card event-card">
+              <div className="card-topline"><span className="step-number">01</span><span className="step-caption">SELECT YOUR EVENT</span></div>
+              <label className="field-label" htmlFor="event-select">Which race did you run?</label>
+              <div className="select-wrap">
+                <select id="event-select" value={selectedEvent} disabled={Boolean(sharedEventSlug)} onChange={e => { setSelectedEvent(e.target.value); resetSearch() }}>
+                  <option value="">Choose a marathon event</option>
+                  {events.map(item => <option key={item.id} value={item.id}>{item.name} — {dateLabel(item.event_date)}</option>)}
+                </select><ChevronDown size={18}/>
+              </div>
+              {sharedEventSlug && event && <div className="shared-event-notice"><ShieldCheck size={17}/><span>Event link confirmed. You are searching photos from <b>{event.name}</b>. The event selection is locked for this link.</span></div>}
+              {event ? <div className="event-info">
+                <div className="event-icon"><CalendarDays/></div>
+                <div><b>{event.name}</b><span>{dateLabel(event.event_date)}{event.location ? ` · ${event.location}` : ''}</span></div>
+              </div> : <div className="empty-event"><Images size={22}/><span>{loadingEvents ? 'Loading events…' : 'Choose an event to get started.'}</span></div>}
+              <div className="photo-count"><Images size={15}/>{loadingPhotos ? 'Loading photos…' : `${photos.length} event photos available`}</div>
+            </div>
+
+            <div className="finder-card selfie-card">
+              <div className="card-topline"><span className="step-number">02</span><span className="step-caption">UPLOAD A SELFIE</span></div>
+              <label className="field-label">Use a clear photo of yourself</label>
+              <label className={`upload-zone ${selfie ? 'has-file' : ''}`}>
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { setSelfie(e.target.files?.[0] || null); setMatches([]); setError('') }}/>
+                {selfie ? <><img className="selfie-preview" src={URL.createObjectURL(selfie)} alt="Selfie preview"/><span className="upload-text"><b>{selfie.name}</b><small>Click to change photo</small></span></> :
+                  <><span className="upload-icon"><Camera size={23}/></span><b>Drop your selfie here</b><span>or <u>browse files</u></span><small>JPG, PNG or WEBP · max recommended 8 MB</small></>}
+              </label>
+              <label className="consent-row"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)}/><span>I confirm this is my photo (or I have permission) and I agree to use it only to find my own photos in this event.</span></label>
+              <button className="primary-button search-button" disabled={searching || !selfie || !selectedEvent || !consent || !isConfigured} onClick={runSearch}>
+                {searching ? <><span className="spinner"/> Searching…</> : <><Search size={18}/> Find my photos</>}
+              </button>
+              {searching && <div className="progress-wrap"><div className="progress-copy"><span>{status}</span><b>{progress.total ? Math.round(progress.checked / progress.total * 100) : 0}%</b></div><div className="progress-track"><span style={{width: `${progress.total ? progress.checked / progress.total * 100 : 0}%`}}/></div></div>}
+              {!searching && status && <p className="status-line">{status}</p>}
+            </div>
+          </div>
+
+          {matches.length > 0 && <section className="results-section">
+            <div className="results-heading">
+              <div>
+                <div className="eyebrow dark-eyebrow">YOUR RACE-DAY MEMORIES</div>
+                <h3>We found <em>{matches.length} possible match{matches.length === 1 ? '' : 'es'}.</em></h3>
+              </div>
+              <div className="results-actions">
+                <button
+                  className="primary-button"
+                  onClick={downloadAllMatches}
+                  disabled={downloadingMatches}
+                >
+                  <Download size={17}/>
+                  {downloadingMatches ? 'Preparing ZIP…' : `Download all (${matches.length})`}
+                </button>
+                <button className="text-button" onClick={resetSearch}>New search <X size={15}/></button>
+              </div>
+            </div>
+            <div className="photo-grid">{matches.map(photo => <article className="result-photo" key={photo.id}>
+              <img src={publicPhotoUrl(photo)} alt={photo.caption || 'Marathon race photo'} loading="lazy"/>
+              <div className="result-meta"><span>{photo.caption || 'Race moment'}</span><a href={publicPhotoUrl(photo)} download target="_blank" rel="noreferrer"><Download size={16}/> Download</a></div>
+            </article>)}</div>
+            <p className="match-note">Matches are suggestions, not guaranteed identification. Please check each image before downloading.</p>
+          </section>}
+          {!matches.length && !searching && status && status.startsWith('No likely') && <div className="no-results"><Search size={25}/><b>No likely matches this time</b><span>Try a front-facing selfie with good lighting, or check that you selected the correct event.</span></div>}
+        </section>
+
+        <section className="how-section" id="how">
+          <div className="section-wrap">
+            <div className="center-heading"><div className="eyebrow">THREE STEPS TO YOUR MEMORIES</div><h2>Your race. <em>Rediscovered.</em></h2></div>
+            <div className="how-grid">
+              <div className="how-card"><span className="how-num">01</span><div className="how-icon"><CalendarDays/></div><h3>Choose your race</h3><p>Select the marathon event you took part in from our event collection.</p></div>
+              <div className="how-card"><span className="how-num">02</span><div className="how-icon"><Camera/></div><h3>Upload a selfie</h3><p>Use a clear, front-facing photo. Face matching runs locally in your browser.</p></div>
+              <div className="how-card"><span className="how-num">03</span><div className="how-icon"><Images/></div><h3>Relive the moment</h3><p>Browse possible matches, preview your photos and download your favourites.</p></div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="footer"><div className="brand footer-brand"><span className="brand-mark"><Activity size={19}/></span><span>stride<span className="brand-accent">snap</span><small>MARATHON PHOTO FINDER</small></span></div><span>Made for the miles that matter.</span><span className="footer-privacy"><ShieldCheck size={15}/> Selfie processed on-device</span></footer>
+
+      {adminOpen && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setAdminOpen(false) }}>
+        <div className="admin-modal">
+          <div className="modal-header"><div><div className="eyebrow dark-eyebrow">EVENT MANAGEMENT</div><h2>Admin <em>studio.</em></h2></div><button className="icon-button" onClick={() => setAdminOpen(false)}><X/></button></div>
+          {!isConfigured ? <div className="alert">Configure Supabase first. See SETUP.md.</div> : !isAdmin ? <form className="admin-login" onSubmit={signIn}>
+            <p>Sign in with an admin account to manage marathon events and upload race photos.</p>
+            <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} required/></label>
+            <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} required/></label>
+            <button className="primary-button" type="submit">Sign in <ArrowRight size={17}/></button>
+            {adminMessage && <p className="admin-message">{adminMessage}</p>}
+          </form> : <div className="admin-content">
+            <div className="admin-welcome"><span><CheckCircle2 size={17}/> Signed in as admin</span><button className="text-button" onClick={signOut}><LogOut size={15}/> Sign out</button></div>
+            <form className="admin-form" onSubmit={createEvent}>
+              <h3><CalendarDays size={18}/> Create a marathon event</h3>
+              <label>Event name<input value={newEvent.name} onChange={e => setNewEvent(v => ({...v, name:e.target.value}))} placeholder="e.g. Osaka Marathon 2026" required/></label>
+              <div className="admin-two-col"><label>URL slug<input value={newEvent.slug} onChange={e => setNewEvent(v => ({...v, slug:e.target.value.toLowerCase().replace(/[^a-z0-9-]/g,'-')}))} placeholder="osaka-marathon-2026" required/></label><label>Event date<input type="date" value={newEvent.event_date} onChange={e => setNewEvent(v => ({...v, event_date:e.target.value}))}/></label></div>
+              <label>Location<input value={newEvent.location} onChange={e => setNewEvent(v => ({...v, location:e.target.value}))} placeholder="Osaka, Japan"/></label>
+              <label>Description<textarea value={newEvent.description} onChange={e => setNewEvent(v => ({...v, description:e.target.value}))} placeholder="Event details…"/></label>
+              <button className="primary-button" type="submit">Create event <ArrowRight size={17}/></button>
+            </form>
+            <div className="admin-form upload-admin">
+              <h3><Upload size={18}/> Upload photos to selected event</h3>
+              <p className="admin-hint">{event ? `Selected: ${event.name}` : 'Select an event in the main page first.'}</p>
+
+              {event && <div className="share-link-box">
+                <h4><Link2 size={17}/> Customer Share Link</h4>
+                <p>ဒီ Event အတွက် Customer တွေကို မျှဝေပေးနိုင်တဲ့ Link ကို ကူးယူပါ။ Customer က Link ဖွင့်တဲ့အခါ ဒီ Event ကို အလိုအလျောက် ရွေးပေးပါမယ်။</p>
+                <button className="secondary-button" type="button" onClick={copyEventShareLink}>
+                  <Link2 size={17}/> Copy Customer Share Link
+                </button>
+                {shareLinkMessage && <small>{shareLinkMessage}</small>}
+              </div>}
+
+              <label className="admin-file"><input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e => setUploadFiles(Array.from(e.target.files || []))}/><Upload size={19}/><span>{uploadFiles.length ? `${uploadFiles.length} file(s) selected` : 'Choose race photos to upload'}</span></label>
+              <button className="primary-button" disabled={!event || !uploadFiles.length || uploading} onClick={uploadPhotos}>{uploading ? 'Uploading…' : 'Upload selected photos'}</button>
+              <div className="import-divider"><span>OR IMPORT FROM GOOGLE DRIVE</span></div>
+              <div className="drive-import-box">
+                <h4><HardDrive size={17}/> Google Drive Folder Import</h4>
+                <p>Photographer ပေးထားတဲ့ Google Drive folder link ကိုထည့်ပါ။ Folder ကို Service Account email နဲ့ Viewer အဖြစ် Share လုပ်ထားရပါမယ်။</p>
+                <label className="drive-link-label">Google Drive folder link
+                  <input type="url" value={driveFolderLink} onChange={e => setDriveFolderLink(e.target.value)} placeholder="https://drive.google.com/drive/folders/…"/>
+                </label>
+                <button className="secondary-button" disabled={!event || !driveFolderLink.trim() || driveImporting} onClick={importDriveFolder}>
+                  {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> Import photos from Drive</>}
+                </button>
+                {driveImporting && <p className="drive-progress">Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}</p>}
+                <small>Manual Upload ကိုလည်း အောက်ပါအတိုင်း ဆက်သုံးနိုင်ပါတယ်။ Drive link က folder link ဖြစ်ရပါမယ်။</small>
+              </div>
+              {event && photos.length > 0 && <div className="bulk-delete-box">
+                <p>ဒီ Event မှာ ဓာတ်ပုံ {photos.length} ပုံ ရှိပါတယ်။ တစ်ပုံချင်းမဖျက်ဘဲ အားလုံးကို တစ်ခါတည်း ဖျက်နိုင်ပါတယ်။</p>
+                <button className="bulk-delete-button" disabled={deletingAllPhotos || uploading || driveImporting} onClick={deleteAllEventPhotos}>
+                  {deletingAllPhotos ? 'Deleting all photos…' : `Delete all ${photos.length} photos in this event`}
+                </button>
+                <small>ရွေးထားတဲ့ Event ထဲက ဓာတ်ပုံဖိုင်နဲ့ မှတ်တမ်းတွေကိုသာ ဖျက်ပါမယ်။ တခြား Event တွေကို မထိခိုက်ပါ။</small>
+              </div>}
+              <div className="admin-photo-list">{photos.slice(0, 12).map(photo => <div key={photo.id}><img src={publicPhotoUrl(photo)} alt=""/><span>{photo.caption || 'Race photo'}</span><button onClick={() => deletePhoto(photo)} title="Delete photo"><X size={15}/></button></div>)}</div>
+            </div>
+            {adminMessage && <p className="admin-message">{adminMessage}</p>}
+          </div>}
+        </div>
+      </div>}
+    </div>
+  )
+}
+
+export default App

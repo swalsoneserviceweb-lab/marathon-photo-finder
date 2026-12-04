@@ -39,6 +39,7 @@ function App() {
   const [driveFolderLink, setDriveFolderLink] = useState('')
   const [driveImporting, setDriveImporting] = useState(false)
   const [deletingAllPhotos, setDeletingAllPhotos] = useState(false)
+  const [deletingEvent, setDeletingEvent] = useState(false)
   const [driveProgress, setDriveProgress] = useState({ imported: 0, skipped: 0 })
   const [mobileMenu, setMobileMenu] = useState(false)
   const [downloadingMatches, setDownloadingMatches] = useState(false)
@@ -344,6 +345,61 @@ function App() {
     }
   }
 
+  async function deleteSelectedEvent() {
+    if (!event || deletingEvent || uploading || driveImporting || deletingAllPhotos) return
+    const confirmation = window.prompt(
+      `ဒီ Event နဲ့ ဓာတ်ပုံအားလုံးကို အပြီးဖျက်ရန် Event အမည်ကို အတိအကျ ရိုက်ထည့်ပါ:\n${event.name}`
+    )
+    if (confirmation !== event.name) {
+      if (confirmation !== null) setAdminMessage('Event အမည် မကိုက်ညီပါ။ ဖျက်ခြင်းကို ပယ်ဖျက်လိုက်ပါတယ်။')
+      return
+    }
+    if (!window.confirm(`“${event.name}” Event၊ ဓာတ်ပုံဖိုင်များနှင့် မှတ်တမ်းများအားလုံးကို အပြီးဖျက်မှာ သေချာပါသလား။ ဒီလုပ်ဆောင်ချက်ကို ပြန်ပြင်လို့မရပါ။`)) return
+
+    setDeletingEvent(true)
+    setAdminMessage('Event နှင့် ဓာတ်ပုံများကို ဖျက်နေပါတယ်…')
+    try {
+      // Remove all storage objects in batches before deleting their database records.
+      while (true) {
+        const { data: batch, error: listError } = await supabase.from('photos')
+          .select('id,storage_path').eq('event_id', event.id).limit(100)
+        if (listError) throw listError
+        if (!batch?.length) break
+
+        const paths = batch.map(photo => photo.storage_path).filter(Boolean)
+        if (paths.length) {
+          const { error: storageError } = await supabase.storage.from('race-photos').remove(paths)
+          if (storageError) throw storageError
+        }
+        const ids = batch.map(photo => photo.id)
+        const { error: rowsError } = await supabase.from('photos').delete().in('id', ids)
+        if (rowsError) throw rowsError
+        setAdminMessage(`ဓာတ်ပုံ ${batch.length} ပုံစီ ဖျက်ပြီးပါပြီ…`)
+      }
+
+      const { error: eventError } = await supabase.from('events').delete().eq('id', event.id)
+      if (eventError) throw eventError
+
+      const deletedName = event.name
+      setPhotos([])
+      setMatches([])
+      setSelectedEvent('')
+      setDriveFolderLink('')
+      setUploadFiles([])
+      setShareLinkMessage('')
+      setAdminMessage(`${deletedName} Event နှင့် သက်ဆိုင်သော ဓာတ်ပုံ/မှတ်တမ်းများကို ဖျက်ပြီးပါပြီ။`)
+      await refreshEvents()
+    } catch (e) {
+      setAdminMessage(`ဖျက်ခြင်း မပြီးဆုံးပါ။ Event ကို မဖျက်ရသေးပါ (သို့မဟုတ် ဓာတ်ပုံအချို့ ဖျက်ပြီးသား ဖြစ်နိုင်ပါတယ်)။ အသေးစိတ်: ${e.message || 'Unknown error'}`)
+      const { data } = await supabase.from('photos')
+        .select('id,event_id,storage_path,caption,created_at')
+        .eq('event_id', event.id).order('created_at', { ascending: false })
+      setPhotos(data || [])
+    } finally {
+      setDeletingEvent(false)
+    }
+  }
+
   const isAdmin = session?.user?.app_metadata?.role === 'admin'
 
   return (
@@ -520,6 +576,14 @@ function App() {
                 {driveImporting && <p className="drive-progress">Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}</p>}
                 <small>Manual Upload ကိုလည်း အောက်ပါအတိုင်း ဆက်သုံးနိုင်ပါတယ်။ Drive link က folder link ဖြစ်ရပါမယ်။</small>
               </div>
+              {event && <div className="event-delete-box">
+                <p><strong>Danger zone — Delete Event</strong></p>
+                <p>ဒီ Event၊ အဲဒီ Event ထဲက ဓာတ်ပုံဖိုင်များနှင့် ဓာတ်ပုံမှတ်တမ်းများကို အပြီးဖျက်ပါမယ်။</p>
+                <button className="bulk-delete-button" disabled={deletingEvent || deletingAllPhotos || uploading || driveImporting} onClick={deleteSelectedEvent}>
+                  {deletingEvent ? 'Deleting event and photos…' : 'Delete this event permanently'}
+                </button>
+                <small>Event အမည်ကို အတိအကျ ရိုက်ထည့်ပြီး ထပ်မံအတည်ပြုမှသာ ဖျက်ပါမယ်။</small>
+              </div>}
               {event && photos.length > 0 && <div className="bulk-delete-box">
                 <p>ဒီ Event မှာ ဓာတ်ပုံ {photos.length} ပုံ ရှိပါတယ်။ တစ်ပုံချင်းမဖျက်ဘဲ အားလုံးကို တစ်ခါတည်း ဖျက်နိုင်ပါတယ်။</p>
                 <button className="bulk-delete-button" disabled={deletingAllPhotos || uploading || driveImporting} onClick={deleteAllEventPhotos}>

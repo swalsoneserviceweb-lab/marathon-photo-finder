@@ -223,31 +223,65 @@ function App() {
   }
 
   async function uploadPhotos() {
-    if (!event || !uploadFiles.length) return
-    setUploading(true); setAdminMessage('')
+    if (!event || !uploadFiles.length || uploading) return
+    setUploading(true)
+    setAdminMessage('ဓာတ်ပုံများကို Supabase Storage သို့ တင်နေပါတယ်…')
     let uploaded = 0
-    for (const file of uploadFiles) {
-      if (!file.type.startsWith('image/')) continue
-      const safeName = file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
-      const path = `${event.id}/${crypto.randomUUID()}-${safeName}`
-      const { error: storageError } = await supabase.storage.from('race-photos').upload(path, file, {
-        cacheControl: '3600', upsert: false, contentType: file.type
-      })
-      if (storageError) { setAdminMessage(`Upload stopped: ${storageError.message}`); break }
-      const { error: rowError } = await supabase.from('photos').insert({
-        event_id: event.id, storage_path: path, caption: file.name
-      })
-      if (rowError) {
-        await supabase.storage.from('race-photos').remove([path])
-        setAdminMessage(`Photo record failed: ${rowError.message}`); break
+    let failedFile = ''
+    let failureMessage = ''
+
+    try {
+      for (const file of uploadFiles) {
+        failedFile = file.name
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+          failureMessage = 'ဒီဖိုင်အမျိုးအစားကို လက်မခံပါ။ JPEG, PNG သို့မဟုတ် WebP ကိုသာ တင်နိုင်ပါတယ်။'
+          break
+        }
+        if (file.size > 12 * 1024 * 1024) {
+          failureMessage = 'ဖိုင်အရွယ်အစား 12 MB ထက်ကျော်နေပါတယ်။'
+          break
+        }
+
+        const safeName = file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+        const path = `${event.id}/${crypto.randomUUID()}-${safeName}`
+        const { error: storageError } = await supabase.storage.from('race-photos').upload(path, file, {
+          cacheControl: '3600', upsert: false, contentType: file.type
+        })
+        if (storageError) {
+          failureMessage = `Supabase Storage Error: ${storageError.message}`
+          break
+        }
+
+        const { error: rowError } = await supabase.from('photos').insert({
+          event_id: event.id, storage_path: path, caption: file.name
+        })
+        if (rowError) {
+          await supabase.storage.from('race-photos').remove([path])
+          failureMessage = `Photo Database Error: ${rowError.message}`
+          break
+        }
+        uploaded += 1
       }
-      uploaded += 1
+    } catch (e) {
+      failureMessage = e?.message || 'မသိရှိရသေးသော Upload Error ဖြစ်ပွားပါတယ်။'
+    } finally {
+      setUploading(false)
     }
-    setUploading(false); setUploadFiles([])
-    if (uploaded) setAdminMessage(`${uploaded} photo(s) uploaded.`)
-    const { data } = await supabase.from('photos').select('id,event_id,storage_path,caption,created_at')
-      .eq('event_id', selectedEvent).order('created_at', { ascending: false })
-    setPhotos(data || [])
+
+    setUploadFiles([])
+    const { data, error: refreshError } = await supabase.from('photos')
+      .select('id,event_id,storage_path,caption,created_at')
+      .eq('event_id', event.id).order('created_at', { ascending: false })
+    if (!refreshError) setPhotos(data || [])
+
+    if (failureMessage) {
+      const prefix = uploaded ? `${uploaded} ပုံ အောင်မြင်ပြီး၊ ` : ''
+      setAdminMessage(`${prefix}${failedFile} — ${failureMessage}`)
+    } else if (refreshError) {
+      setAdminMessage(`${uploaded} ပုံ တင်ပြီးပါပြီ၊ သို့သော် Photo List ပြန်ဖတ်ရာတွင် Error: ${refreshError.message}`)
+    } else {
+      setAdminMessage(`${uploaded} photo(s) uploaded successfully to Supabase Storage.`)
+    }
   }
 
   async function importDriveFolder() {

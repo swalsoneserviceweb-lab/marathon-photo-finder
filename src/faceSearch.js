@@ -303,48 +303,58 @@ export async function findMatchingPhotos(
   onProgress = () => {}
 ) {
   const matches = []
-  const diagnostics = []
+  const diagnostics = new Array(photos.length)
+  let nextIndex = 0
   let checked = 0
   let cacheHits = 0
 
-  // Serial processing is retained for stability on CPU-limited devices.
-  for (const photo of photos) {
-    const cacheKey = getPhotoCacheKey(photo)
+  // Process a small number of photos in parallel: faster on large events
+  // without overwhelming mobile CPUs or network connections.
+  const workerCount = Math.min(3, photos.length)
+  async function worker() {
+    while (true) {
+      const index = nextIndex++
+      if (index >= photos.length) return
+      const photo = photos[index]
+      const cacheKey = getPhotoCacheKey(photo)
 
-    try {
-      const { descriptors, fromCache } = await getDescriptorsForPhoto(photo, cacheKey, getUrl)
-      if (fromCache) cacheHits += 1
+      try {
+        const { descriptors, fromCache } = await getDescriptorsForPhoto(photo, cacheKey, getUrl)
+        if (fromCache) cacheHits += 1
 
-      const distances = descriptors.map(descriptor =>
-        faceapi.euclideanDistance(selfieDescriptor, descriptor)
-      )
-      const bestDistance = distances.length ? Math.min(...distances) : null
+        const distances = descriptors.map(descriptor =>
+          faceapi.euclideanDistance(selfieDescriptor, descriptor)
+        )
+        const bestDistance = distances.length ? Math.min(...distances) : null
 
-      diagnostics.push({
-        photo: photo.caption || photo.storage_path,
-        facesDetected: descriptors.length,
-        bestDistance: bestDistance === null ? 'No face detected' : bestDistance.toFixed(4),
-        result: bestDistance !== null && bestDistance <= 0.58 ? 'MATCH' : 'NOT MATCHED',
-        source: fromCache ? 'IndexedDB cache' : 'analysed'
-      })
+        diagnostics[index] = {
+          photo: photo.caption || photo.storage_path,
+          facesDetected: descriptors.length,
+          bestDistance: bestDistance === null ? 'No face detected' : bestDistance.toFixed(4),
+          result: bestDistance !== null && bestDistance <= 0.58 ? 'MATCH' : 'NOT MATCHED',
+          source: fromCache ? 'IndexedDB cache' : 'analysed'
+        }
 
-      if (bestDistance !== null && bestDistance <= 0.58) {
-        matches.push({ ...photo, matchDistance: bestDistance })
+        if (bestDistance !== null && bestDistance <= 0.58) {
+          matches.push({ ...photo, matchDistance: bestDistance })
+        }
+      } catch (error) {
+        diagnostics[index] = {
+          photo: photo.caption || photo.storage_path,
+          facesDetected: 'Error',
+          bestDistance: '-',
+          result: error.message || 'Could not read photo',
+          source: 'error'
+        }
+        console.warn('Skipped unreadable photo:', photo.storage_path, error)
       }
-    } catch (error) {
-      diagnostics.push({
-        photo: photo.caption || photo.storage_path,
-        facesDetected: 'Error',
-        bestDistance: '-',
-        result: error.message || 'Could not read photo',
-        source: 'error'
-      })
-      console.warn('Skipped unreadable photo:', photo.storage_path, error)
-    }
 
-    checked += 1
-    onProgress({ checked, total: photos.length })
+      checked += 1
+      onProgress({ checked, total: photos.length })
+    }
   }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
 
   console.info(`Face search cache: ${cacheHits}/${photos.length} photos reused from IndexedDB.`)
   console.table(diagnostics)

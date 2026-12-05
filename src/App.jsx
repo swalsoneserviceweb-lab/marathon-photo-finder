@@ -101,8 +101,10 @@ function App() {
           setSelectedEvent('')
           setError('This event link is invalid or the event is no longer published. Please contact the event organizer.')
         }
-      } else if (data?.length && !selectedEvent) {
+      } else if (data?.length && (!selectedEvent || (role === 'photographer' && !data.some(item => item.id === selectedEvent)))) {
         setSelectedEvent(data[0].id)
+      } else if (role === 'photographer' && !data?.length) {
+        setSelectedEvent('')
       }
     }
     setLoadingEvents(false)

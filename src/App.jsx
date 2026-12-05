@@ -90,7 +90,7 @@ function App() {
       setLoadingPhotos(true)
       setMatches([])
       const { data, error: queryError } = await supabase.from('photos')
-        .select('id,event_id,storage_path,caption,created_at')
+        .select('id,event_id,storage_path,r2_object_key,mime_type,file_size,caption,created_at')
         .eq('event_id', selectedEvent).order('created_at', { ascending: false })
       if (!active) return
       if (queryError) setError(queryError.message)
@@ -101,6 +101,8 @@ function App() {
   }, [selectedEvent])
 
   function publicPhotoUrl(photo) {
+    const projectUrl = import.meta.env.VITE_SUPABASE_URL
+    if (photo.r2_object_key) return `${projectUrl}/functions/v1/r2-photo?key=${encodeURIComponent(photo.r2_object_key)}`
     return supabase.storage.from('race-photos').getPublicUrl(photo.storage_path).data.publicUrl
   }
 
@@ -225,7 +227,7 @@ function App() {
   async function uploadPhotos() {
     if (!event || !uploadFiles.length || uploading) return
     setUploading(true)
-    setAdminMessage('ဓာတ်ပုံများကို Supabase Storage သို့ တင်နေပါတယ်…')
+    setAdminMessage('ဓာတ်ပုံများကို Cloudflare R2 သို့ တင်နေပါတယ်…')
     let uploaded = 0
     let failedFile = ''
     let failureMessage = ''
@@ -242,22 +244,12 @@ function App() {
           break
         }
 
-        const safeName = file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
-        const path = `${event.id}/${crypto.randomUUID()}-${safeName}`
-        const { error: storageError } = await supabase.storage.from('race-photos').upload(path, file, {
-          cacheControl: '3600', upsert: false, contentType: file.type
-        })
-        if (storageError) {
-          failureMessage = `Supabase Storage Error: ${storageError.message}`
-          break
-        }
-
-        const { error: rowError } = await supabase.from('photos').insert({
-          event_id: event.id, storage_path: path, caption: file.name
-        })
-        if (rowError) {
-          await supabase.storage.from('race-photos').remove([path])
-          failureMessage = `Photo Database Error: ${rowError.message}`
+        const form = new FormData()
+        form.append('event_id', event.id)
+        form.append('file', file)
+        const { data: uploadData, error: uploadError } = await supabase.functions.invoke('r2-upload', { body: form })
+        if (uploadError || uploadData?.error) {
+          failureMessage = uploadData?.error || uploadError?.message || 'R2 upload failed.'
           break
         }
         uploaded += 1
@@ -270,7 +262,7 @@ function App() {
 
     setUploadFiles([])
     const { data, error: refreshError } = await supabase.from('photos')
-      .select('id,event_id,storage_path,caption,created_at')
+      .select('id,event_id,storage_path,r2_object_key,mime_type,file_size,caption,created_at')
       .eq('event_id', event.id).order('created_at', { ascending: false })
     if (!refreshError) setPhotos(data || [])
 
@@ -280,7 +272,7 @@ function App() {
     } else if (refreshError) {
       setAdminMessage(`${uploaded} ပုံ တင်ပြီးပါပြီ၊ သို့သော် Photo List ပြန်ဖတ်ရာတွင် Error: ${refreshError.message}`)
     } else {
-      setAdminMessage(`${uploaded} photo(s) uploaded successfully to Supabase Storage.`)
+      setAdminMessage(`${uploaded} photo(s) uploaded successfully to Cloudflare R2.`)
     }
   }
 
@@ -306,7 +298,7 @@ function App() {
         setAdminMessage(`Importing from Google Drive… ${imported} added, ${skipped} skipped.`)
       } while (pageToken)
       setAdminMessage(`Google Drive import complete: ${imported} photo(s) added, ${skipped} skipped.`)
-      const { data } = await supabase.from('photos').select('id,event_id,storage_path,caption,created_at')
+      const { data } = await supabase.from('photos').select('id,event_id,storage_path,r2_object_key,mime_type,file_size,caption,created_at')
         .eq('event_id', selectedEvent).order('created_at', { ascending: false })
       setPhotos(data || [])
       setDriveFolderLink('')
@@ -319,11 +311,9 @@ function App() {
 
   async function deletePhoto(photo) {
     if (!confirm('Delete this photo permanently?')) return
-    const { error: storageError } = await supabase.storage.from('race-photos').remove([photo.storage_path])
-    if (storageError) return setAdminMessage(storageError.message)
-    const { error: rowError } = await supabase.from('photos').delete().eq('id', photo.id)
-    if (rowError) setAdminMessage(rowError.message)
-    else {
+    const { data, error: deleteError } = await supabase.functions.invoke('r2-delete', { body: { photo_ids: [photo.id] } })
+    if (deleteError || data?.error) return setAdminMessage(data?.error || deleteError?.message || 'Photo delete failed.')
+    {
       setPhotos(list => list.filter(item => item.id !== photo.id))
       setAdminMessage('Photo deleted.')
     }
@@ -351,15 +341,9 @@ function App() {
         if (listError) throw listError
         if (!batch?.length) break
 
-        const paths = batch.map(photo => photo.storage_path).filter(Boolean)
-        if (paths.length) {
-          const { error: storageError } = await supabase.storage.from('race-photos').remove(paths)
-          if (storageError) throw storageError
-        }
-
         const ids = batch.map(photo => photo.id)
-        const { error: rowsError } = await supabase.from('photos').delete().in('id', ids)
-        if (rowsError) throw rowsError
+        const { data: deleteData, error: deleteError } = await supabase.functions.invoke('r2-delete', { body: { photo_ids: ids } })
+        if (deleteError || deleteData?.error) throw new Error(deleteData?.error || deleteError?.message || 'R2 delete failed.')
 
         deleted += batch.length
         setAdminMessage(`ဖျက်ပြီး: ${deleted} ပုံ…`)
@@ -371,7 +355,7 @@ function App() {
     } catch (e) {
       setAdminMessage(`ဖျက်ခြင်း ရပ်သွားပါတယ်။ ${deleted} ပုံ ဖျက်ပြီးပါပြီ။ ကျန်တာတွေကို ပြန်စစ်ပါ။ ${e.message || ''}`)
       const { data } = await supabase.from('photos')
-        .select('id,event_id,storage_path,caption,created_at')
+        .select('id,event_id,storage_path,r2_object_key,mime_type,file_size,caption,created_at')
         .eq('event_id', event.id).order('created_at', { ascending: false })
       setPhotos(data || [])
     } finally {
@@ -400,14 +384,9 @@ function App() {
         if (listError) throw listError
         if (!batch?.length) break
 
-        const paths = batch.map(photo => photo.storage_path).filter(Boolean)
-        if (paths.length) {
-          const { error: storageError } = await supabase.storage.from('race-photos').remove(paths)
-          if (storageError) throw storageError
-        }
         const ids = batch.map(photo => photo.id)
-        const { error: rowsError } = await supabase.from('photos').delete().in('id', ids)
-        if (rowsError) throw rowsError
+        const { data: deleteData, error: deleteError } = await supabase.functions.invoke('r2-delete', { body: { photo_ids: ids } })
+        if (deleteError || deleteData?.error) throw new Error(deleteData?.error || deleteError?.message || 'R2 delete failed.')
         setAdminMessage(`ဓာတ်ပုံ ${batch.length} ပုံစီ ဖျက်ပြီးပါပြီ…`)
       }
 
@@ -426,7 +405,7 @@ function App() {
     } catch (e) {
       setAdminMessage(`ဖျက်ခြင်း မပြီးဆုံးပါ။ Event ကို မဖျက်ရသေးပါ (သို့မဟုတ် ဓာတ်ပုံအချို့ ဖျက်ပြီးသား ဖြစ်နိုင်ပါတယ်)။ အသေးစိတ်: ${e.message || 'Unknown error'}`)
       const { data } = await supabase.from('photos')
-        .select('id,event_id,storage_path,caption,created_at')
+        .select('id,event_id,storage_path,r2_object_key,mime_type,file_size,caption,created_at')
         .eq('event_id', event.id).order('created_at', { ascending: false })
       setPhotos(data || [])
     } finally {

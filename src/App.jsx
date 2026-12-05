@@ -54,14 +54,14 @@ function App() {
   useEffect(() => {
     if (!selectedEvent) { setDriveCheckpoint(null); return }
     try {
-      const saved = JSON.parse(localStorage.getItem(`stridesnap-drive-import:${selectedEvent}`) || "null")
+      const saved = JSON.parse(localStorage.getItem(`stridesnap-drive-import:${session?.user?.id || 'shared'}:${selectedEvent}`) || "null")
       setDriveCheckpoint(saved)
       if (saved?.folderUrl) setDriveFolderLink(saved.folderUrl)
       if (saved) setDriveProgress({ imported: saved.imported || 0, skipped: saved.skipped || 0 })
     } catch {
       setDriveCheckpoint(null)
     }
-  }, [selectedEvent])
+  }, [selectedEvent, session?.user?.id])
 
   useEffect(() => {
     if (!isConfigured) { setLoadingEvents(false); return }
@@ -343,7 +343,7 @@ function App() {
 
   async function importDriveFolder() {
     if (!event || !driveFolderLink.trim() || driveImporting) return
-    const storageKey = `stridesnap-drive-import:${event.id}`
+    const storageKey = `stridesnap-drive-import:${session?.user?.id || 'shared'}:${event.id}`
     let checkpoint = null
     try { checkpoint = JSON.parse(localStorage.getItem(storageKey) || "null") } catch { checkpoint = null }
     const sameFolder = checkpoint?.folderUrl === driveFolderLink.trim()
@@ -419,7 +419,7 @@ function App() {
   function clearDriveCheckpoint() {
     if (!event) return
     if (!window.confirm('Saved Google Drive import progress ကို ဖျက်ပြီး အစမှ ပြန်စမလား?')) return
-    localStorage.removeItem(`stridesnap-drive-import:${event.id}`)
+    localStorage.removeItem(`stridesnap-drive-import:${session?.user?.id || 'shared'}:${event.id}`)
     setDriveCheckpoint(null)
     setDriveProgress({ imported: 0, skipped: 0 })
     setAdminMessage('Saved import progress cleared. The next import will start from the beginning; already imported photos will be skipped automatically.')

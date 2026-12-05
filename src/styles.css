@@ -69,3 +69,10 @@
 .drive-clear-button:hover:not(:disabled){background:#a92e29;border-color:#a92e29}
 .drive-clear-button:focus-visible{outline:3px solid #f3aaa5;outline-offset:2px}
 .drive-clear-button:disabled{opacity:.5;cursor:not-allowed}
+
+
+/* Prominent yellow pause-after-current-batch control */
+.drive-pause-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:45px;margin-top:10px;padding:11px 14px;border:1px solid #d99b19;border-radius:8px;background:#f5c451;color:#593800;font-size:13px;font-weight:800;cursor:pointer;box-shadow:0 2px 5px #9a6a2020}
+.drive-pause-button:hover:not(:disabled){background:#e9ae2e;border-color:#c98a10}
+.drive-pause-button:focus-visible{outline:3px solid #f3d38b;outline-offset:2px}
+.drive-pause-button:disabled{opacity:.55;cursor:not-allowed}

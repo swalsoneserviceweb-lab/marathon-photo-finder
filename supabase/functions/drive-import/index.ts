@@ -50,13 +50,13 @@ Deno.serve(async (req) => {
     if (!accessToken) throw new Error("Could not obtain Google Drive access token.");
 
     const query = encodeURIComponent(`'${folderId}' in parents and trashed = false and mimeType contains 'image/'`);
-    const listUrl = new URL(`https://www.googleapis.com/drive/v3/files?q=${query}&pageSize=5&orderBy=name&fields=nextPageToken,files(id,name,mimeType,size)`);
+    const listUrl = new URL(`https://www.googleapis.com/drive/v3/files?q=${query}&pageSize=10&orderBy=name&fields=nextPageToken,files(id,name,mimeType,size)`);
     if (page_token) listUrl.searchParams.set("pageToken", String(page_token));
     const listResponse = await fetch(listUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
     const listBody = await listResponse.json();
     if (!listResponse.ok) throw new Error(listBody.error?.message || "Google Drive could not list this folder. Check sharing permission.");
 
-    const files = (listBody.files || []).slice(0, 5);
+    const files = (listBody.files || []).slice(0, 10);
     const ids = files.map((f: { id: string }) => f.id);
     const existing = ids.length ? await admin.from("photos").select("source_drive_file_id").in("source_drive_file_id", ids) : { data: [], error: null };
     if (existing.error) throw existing.error;

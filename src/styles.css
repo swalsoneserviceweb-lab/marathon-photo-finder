@@ -57,3 +57,15 @@
 .event-delete-box .bulk-delete-button:hover{background:#982c25}
 .event-delete-box .bulk-delete-button:disabled{opacity:.5;cursor:not-allowed}
 .event-delete-box small{display:block;margin-top:9px;font-size:10px;line-height:1.6;color:#96736e}
+
+
+/* Clear, always-visible Drive import status and checkpoint action */
+.drive-status-row{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.drive-progress-badge{display:flex;align-items:center;gap:10px;width:100%;padding:13px 14px;border:1px solid #a9d8b8;border-radius:9px;background:#eaf8ef;color:#176b3a}
+.drive-progress-badge>svg{flex:none;width:20px;height:20px}
+.drive-progress-badge strong{display:block;font-size:12px;line-height:1.5;color:#176b3a}
+.drive-progress-badge small{display:block;margin-top:3px;font-size:11px;font-weight:700;line-height:1.45;color:#287b49}
+.drive-clear-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:43px;padding:11px 14px;border:1px solid #d94b43;border-radius:8px;background:#c83e36;color:#fff;font-size:12px;font-weight:800;cursor:pointer;box-shadow:0 2px 5px #b83f3220}
+.drive-clear-button:hover:not(:disabled){background:#a92e29;border-color:#a92e29}
+.drive-clear-button:focus-visible{outline:3px solid #f3aaa5;outline-offset:2px}
+.drive-clear-button:disabled{opacity:.5;cursor:not-allowed}

@@ -29,9 +29,8 @@ Deno.serve(async (req) => {
 
     const userClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: authHeader } } });
     const { data: userData, error: userError } = await userClient.auth.getUser();
-    if (userError || !userData.user || userData.user.app_metadata?.role !== "admin") {
-      return json({ error: "Admin permission is required." }, 403);
-    }
+    if (userError || !userData.user) return json({ error: "Please sign in again." }, 401);
+    const userRole = userData.user.app_metadata?.role;
 
     const { event_id, folder_url, page_token } = await req.json();
     if (!event_id || !folder_url) return json({ error: "event_id and folder_url are required." }, 400);
@@ -42,6 +41,14 @@ Deno.serve(async (req) => {
     const admin = createClient(supabaseUrl, serviceKey);
     const { data: event, error: eventError } = await admin.from("events").select("id").eq("id", event_id).maybeSingle();
     if (eventError || !event) return json({ error: "Selected event was not found." }, 404);
+
+    if (userRole !== "admin") {
+      if (userRole !== "photographer") return json({ error: "Admin or assigned Photographer permission is required." }, 403);
+      const { data: access, error: accessError } = await admin.from("photographer_event_access")
+        .select("event_id").eq("photographer_id", userData.user.id).eq("event_id", event_id).maybeSingle();
+      if (accessError) throw accessError;
+      if (!access) return json({ error: "You are not assigned to this event." }, 403);
+    }
 
     const auth = new GoogleAuth({ credentials: JSON.parse(serviceAccountRaw), scopes: ["https://www.googleapis.com/auth/drive.readonly"] });
     const authClient = await auth.getClient();

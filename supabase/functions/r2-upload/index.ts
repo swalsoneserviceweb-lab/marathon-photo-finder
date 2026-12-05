@@ -21,7 +21,9 @@ Deno.serve(async (req) => {
     if (!authorization.startsWith("Bearer ")) return json({ error: "Sign in as admin first." }, 401);
     const userClient = createClient(url, anon, { global: { headers: { Authorization: authorization } } });
     const { data: authData, error: authError } = await userClient.auth.getUser();
-    if (authError || authData.user?.app_metadata?.role !== "admin") return json({ error: "Admin permission is required." }, 403);
+    if (authError || !authData.user) return json({ error: "Please sign in first." }, 401);
+    const role = authData.user.app_metadata?.role;
+    if (role !== "admin" && role !== "photographer") return json({ error: "Upload permission is required." }, 403);
 
     const form = await req.formData();
     const eventId = String(form.get("event_id") || "");

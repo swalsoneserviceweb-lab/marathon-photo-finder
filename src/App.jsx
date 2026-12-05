@@ -690,7 +690,7 @@ function App() {
                   <input type="url" value={driveFolderLink} onChange={e => setDriveFolderLink(e.target.value)} placeholder="https://drive.google.com/drive/folders/…"/>
                 </label>
                 <button className="secondary-button" disabled={!selectedEvent || !driveFolderLink.trim() || driveImporting} onClick={importDriveFolder}>
-                  {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> {driveCheckpoint?.folderUrl === driveFolderLink.trim() ? 'Resume Drive Import' : 'Import photos from Drive'}</>}
+                  {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> {driveCheckpoint?.folderUrl === driveFolderLink.trim() && (driveCheckpoint?.pageToken || Number(driveCheckpoint?.imported || 0) > 0 || Number(driveCheckpoint?.batches || 0) > 0) ? 'Resume Drive Import' : 'Import photos from Drive'}</>}
                 </button>
                 {driveImporting && <button type="button" className="drive-pause-button" onClick={pauseDriveImport}><Pause size={17}/> Pause after this batch</button>}
                 {(driveImporting || driveCheckpoint) && <div className="drive-status-row">
@@ -752,7 +752,7 @@ function App() {
                   <input type="url" value={driveFolderLink} onChange={e => setDriveFolderLink(e.target.value)} placeholder="https://drive.google.com/drive/folders/…"/>
                 </label>
                 <button className="secondary-button" disabled={!event || !driveFolderLink.trim() || driveImporting} onClick={importDriveFolder}>
-                  {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> {driveCheckpoint?.folderUrl === driveFolderLink.trim() ? 'Resume Drive Import' : 'Import photos from Drive'}</>}
+                  {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> {driveCheckpoint?.folderUrl === driveFolderLink.trim() && (driveCheckpoint?.pageToken || Number(driveCheckpoint?.imported || 0) > 0 || Number(driveCheckpoint?.batches || 0) > 0) ? 'Resume Drive Import' : 'Import photos from Drive'}</>}
                 </button>
                 {driveImporting && <button type="button" className="drive-pause-button" onClick={pauseDriveImport}><Pause size={17}/> Pause after this batch</button>}
                 {(driveImporting || driveCheckpoint) && <div className="drive-status-row">

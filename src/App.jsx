@@ -1,5 +1,5 @@
 
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, ArrowRight, CalendarDays, Camera, CheckCircle2, Download, Images, LockKeyhole, LogOut,
   Menu, Search, ShieldCheck, Sparkles, Upload, X, HardDrive, FolderInput, CircleHelp, ChevronDown,
@@ -42,6 +42,7 @@ function App() {
   const [deletingEvent, setDeletingEvent] = useState(false)
   const [driveProgress, setDriveProgress] = useState({ imported: 0, skipped: 0 })
   const [driveCheckpoint, setDriveCheckpoint] = useState(null)
+  const drivePauseRef = useRef(false)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [downloadingMatches, setDownloadingMatches] = useState(false)
 
@@ -309,6 +310,7 @@ function App() {
       batches = 0
     }
 
+    drivePauseRef.current = false
     setDriveImporting(true)
     setAdminMessage(pageToken ? 'Resuming Google Drive import…' : 'Connecting to Google Drive…')
     setDriveProgress({ imported, skipped })
@@ -331,14 +333,19 @@ function App() {
         else localStorage.removeItem(storageKey)
         setDriveCheckpoint(pageToken ? nextCheckpoint : null)
         setDriveProgress({ imported, skipped })
-        setAdminMessage(`Google Drive import… Batch ${batches}: ${imported} added, ${skipped} skipped. You can close this page; progress is saved after each batch.`)
+        if (drivePauseRef.current && pageToken) break
+        setAdminMessage(`Google Drive import… Batch ${batches}: ${imported} added, ${skipped} skipped. Progress is saved after each batch.`)
       } while (pageToken)
 
-      setAdminMessage(`Google Drive import complete: ${imported} photo(s) added, ${skipped} skipped across ${batches} batches.`)
-      const { data } = await supabase.from('photos').select('id,event_id,storage_path,r2_object_key,mime_type,file_size,caption,created_at')
-        .eq('event_id', event.id).order('created_at', { ascending: false })
-      setPhotos(data || [])
-      setDriveCheckpoint(null)
+      if (pageToken) {
+        setAdminMessage(`Import paused safely after batch ${batches}: ${imported} added, ${skipped} skipped. Press Resume Drive Import to continue.`)
+      } else {
+        setAdminMessage(`Google Drive import complete: ${imported} photo(s) added, ${skipped} skipped across ${batches} batches.`)
+        const { data } = await supabase.from('photos').select('id,event_id,storage_path,r2_object_key,mime_type,file_size,caption,created_at')
+          .eq('event_id', event.id).order('created_at', { ascending: false })
+        setPhotos(data || [])
+        setDriveCheckpoint(null)
+      }
     } catch (e) {
       const saved = {
         folderUrl: driveFolderLink.trim(), pageToken, imported, skipped, batches,
@@ -351,6 +358,11 @@ function App() {
     } finally {
       setDriveImporting(false)
     }
+  }
+
+  function pauseDriveImport() {
+    drivePauseRef.current = true
+    setAdminMessage('Pause requested. The current batch will finish, then progress will be saved.')
   }
 
   function clearDriveCheckpoint() {
@@ -639,7 +651,8 @@ function App() {
                 <button className="secondary-button" disabled={!event || !driveFolderLink.trim() || driveImporting} onClick={importDriveFolder}>
                   {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> {driveCheckpoint?.folderUrl === driveFolderLink.trim() ? 'Resume Drive Import' : 'Import photos from Drive'}</>}
                 </button>
-                {(driveImporting || driveCheckpoint) && <p className="drive-progress">Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}{driveCheckpoint ? ' · Progress saved — safe to resume later' : ''}</p>}
+                {driveImporting && <button type="button" className="text-button" onClick={pauseDriveImport}>Pause after this batch</button>}
+                {(driveImporting || driveCheckpoint) && <p className="drive-progress">Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}{driveCheckpoint ? ' · Progress saved — safe to resume later' : ''}</p>}Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}{driveCheckpoint ? ' · Progress saved — safe to resume later' : ''}</p>}
                 {driveCheckpoint && <button type="button" className="text-button" disabled={driveImporting} onClick={clearDriveCheckpoint}>Clear saved progress</button>}
                 <small>Large folders are imported in small batches of 10 photos. Progress is saved after each batch, so you can close the page and resume later using the same event and folder link. Existing Drive photos are automatically skipped.</small>
               </div>

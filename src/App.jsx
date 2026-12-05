@@ -652,7 +652,7 @@ function App() {
                   {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> {driveCheckpoint?.folderUrl === driveFolderLink.trim() ? 'Resume Drive Import' : 'Import photos from Drive'}</>}
                 </button>
                 {driveImporting && <button type="button" className="text-button" onClick={pauseDriveImport}>Pause after this batch</button>}
-                {(driveImporting || driveCheckpoint) && <p className="drive-progress">Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}{driveCheckpoint ? ' · Progress saved — safe to resume later' : ''}</p>}Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}{driveCheckpoint ? ' · Progress saved — safe to resume later' : ''}</p>}
+                {(driveImporting || driveCheckpoint) && <p className="drive-progress">Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}{driveCheckpoint ? ' · Progress saved — safe to resume later' : ''}</p>}
                 {driveCheckpoint && <button type="button" className="text-button" disabled={driveImporting} onClick={clearDriveCheckpoint}>Clear saved progress</button>}
                 <small>Large folders are imported in small batches of 10 photos. Progress is saved after each batch, so you can close the page and resume later using the same event and folder link. Existing Drive photos are automatically skipped.</small>
               </div>

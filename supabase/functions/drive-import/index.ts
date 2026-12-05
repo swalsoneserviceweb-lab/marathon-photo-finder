@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { GoogleAuth } from "npm:google-auth-library@9.15.1";
+import { putPhoto } from "../_shared/r2.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -75,15 +76,13 @@ Deno.serve(async (req) => {
       const extension = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
       const safeName = String(file.name || "drive-photo").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(0, 100);
       const path = `${event_id}/${crypto.randomUUID()}-${safeName || `photo.${extension}`}`;
-      const { error: uploadError } = await admin.storage.from("race-photos").upload(path, bytes, {
-        contentType: mime, cacheControl: "3600", upsert: false,
-      });
-      if (uploadError) { skipped++; continue; }
+      await putPhoto(path, bytes, mime);
       const { error: insertError } = await admin.from("photos").insert({
-        event_id, storage_path: path, caption: file.name || "Google Drive photo", source_drive_file_id: file.id,
+        event_id, storage_path: path, r2_object_key: path, mime_type: mime,
+        file_size: bytes.byteLength, backup_status: "complete",
+        caption: file.name || "Google Drive photo", source_drive_file_id: file.id,
       });
       if (insertError) {
-        await admin.storage.from("race-photos").remove([path]);
         if (insertError.code === "23505") skipped++; else throw insertError;
       } else imported++;
     }

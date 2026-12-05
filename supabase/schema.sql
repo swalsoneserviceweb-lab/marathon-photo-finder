@@ -89,3 +89,14 @@ using (bucket_id = 'race-photos' and (auth.jwt() -> 'app_metadata' ->> 'role') =
 alter table public.photos add column if not exists source_drive_file_id text;
 create unique index if not exists photos_source_drive_file_id_uidx
   on public.photos(source_drive_file_id) where source_drive_file_id is not null;
+
+-- Cloudflare R2 object metadata. Photo binaries are stored in R2, not Supabase Storage.
+alter table public.photos add column if not exists r2_object_key text;
+alter table public.photos add column if not exists mime_type text;
+alter table public.photos add column if not exists file_size bigint;
+alter table public.photos add column if not exists backup_status text not null default 'pending';
+alter table public.photos add column if not exists backed_up_at timestamptz;
+create unique index if not exists photos_r2_object_key_uidx
+  on public.photos(r2_object_key) where r2_object_key is not null;
+create index if not exists photos_event_r2_object_key_idx
+  on public.photos(event_id, r2_object_key);

@@ -342,8 +342,12 @@ function App() {
   }
 
   async function importDriveFolder() {
-    if (!event || !driveFolderLink.trim() || driveImporting) return
-    const storageKey = `stridesnap-drive-import:${session?.user?.id || 'shared'}:${event.id}`
+    if (driveImporting) return
+    if (!selectedEvent) { setAdminMessage('ကျေးဇူးပြု၍ Assigned event ကို အရင်ရွေးပါ။'); return }
+    if (!driveFolderLink.trim()) { setAdminMessage('Google Drive Folder Link ကို အရင်ထည့်ပါ။'); return }
+    const importEvent = events.find(item => item.id === selectedEvent)
+    if (!importEvent) { setAdminMessage('ရွေးထားသော Event ကို မတွေ့သေးပါ။ ခဏစောင့်ပြီး Event ကို ပြန်ရွေးပါ။'); await refreshEvents(); return }
+    const storageKey = `stridesnap-drive-import:${session?.user?.id || 'shared'}:${importEvent.id}`
     let checkpoint = null
     try { checkpoint = JSON.parse(localStorage.getItem(storageKey) || "null") } catch { checkpoint = null }
     const sameFolder = checkpoint?.folderUrl === driveFolderLink.trim()
@@ -368,7 +372,7 @@ function App() {
     try {
       do {
         const { data, error: importError } = await supabase.functions.invoke('drive-import', {
-          body: { event_id: event.id, folder_url: driveFolderLink.trim(), page_token: pageToken }
+          body: { event_id: importEvent.id, folder_url: driveFolderLink.trim(), page_token: pageToken }
         })
         if (importError) throw new Error(importError.message || 'Drive import failed.')
         if (data?.error) throw new Error(data.error)
@@ -393,7 +397,7 @@ function App() {
       } else {
         setAdminMessage(`Google Drive import complete: ${imported} photo(s) added, ${skipped} skipped across ${batches} batches.`)
         const { data } = await supabase.from('photos').select('id,event_id,storage_path,r2_object_key,mime_type,file_size,caption,created_at')
-          .eq('event_id', event.id).order('created_at', { ascending: false })
+          .eq('event_id', importEvent.id).order('created_at', { ascending: false })
         setPhotos(data || [])
         setDriveCheckpoint(null)
       }
@@ -689,7 +693,7 @@ function App() {
                 <label className="drive-link-label">Google Drive folder link
                   <input type="url" value={driveFolderLink} onChange={e => setDriveFolderLink(e.target.value)} placeholder="https://drive.google.com/drive/folders/…"/>
                 </label>
-                <button className="secondary-button" disabled={!selectedEvent || !driveFolderLink.trim() || driveImporting} onClick={importDriveFolder}>
+                <button type="button" className="secondary-button" disabled={!selectedEvent || !driveFolderLink.trim() || driveImporting} onClick={importDriveFolder}>
                   {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> {driveCheckpoint?.folderUrl === driveFolderLink.trim() && (driveCheckpoint?.pageToken || Number(driveCheckpoint?.imported || 0) > 0 || Number(driveCheckpoint?.batches || 0) > 0) ? 'Resume Drive Import' : 'Import photos from Drive'}</>}
                 </button>
                 {driveImporting && <button type="button" className="drive-pause-button" onClick={pauseDriveImport}><Pause size={17}/> Pause after this batch</button>}

@@ -45,6 +45,9 @@ function App() {
   const drivePauseRef = useRef(false)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [downloadingMatches, setDownloadingMatches] = useState(false)
+  const [photographers, setPhotographers] = useState([])
+  const [newPhotographer, setNewPhotographer] = useState({ display_name: '', email: '', password: '' })
+  const [photographerBusy, setPhotographerBusy] = useState(false)
 
   const event = useMemo(() => events.find(item => item.id === selectedEvent), [events, selectedEvent])
 
@@ -64,14 +67,26 @@ function App() {
     if (!isConfigured) { setLoadingEvents(false); return }
     refreshEvents()
     supabase.auth.getSession().then(({ data }) => setSession(data.session))
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => setSession(next))
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => {
+      setSession(next)
+      if (next?.user?.app_metadata?.role === 'photographer') refreshEvents()
+    })
     return () => listener.subscription.unsubscribe()
   }, [])
 
   async function refreshEvents() {
     setLoadingEvents(true)
-    const { data, error: queryError } = await supabase.from('events')
-      .select('*').eq('is_published', true).order('event_date', { ascending: false })
+    const { data: authData } = await supabase.auth.getUser()
+    const role = authData.user?.app_metadata?.role
+    let query = supabase.from('events').select('*').eq('is_published', true).order('event_date', { ascending: false })
+    if (role === 'photographer') {
+      const { data: access, error: accessError } = await supabase.from('photographer_event_access')
+        .select('event_id').eq('photographer_id', authData.user.id)
+      if (accessError) { setError(accessError.message); setLoadingEvents(false); return }
+      const ids = (access || []).map(row => row.event_id)
+      query = ids.length ? query.in('id', ids) : query.in('id', ['00000000-0000-0000-0000-000000000000'])
+    }
+    const { data, error: queryError } = await query
     if (queryError) setError(queryError.message)
     else {
       setEvents(data || [])
@@ -223,7 +238,41 @@ function App() {
 
   async function signOut() {
     await supabase.auth.signOut()
+    setPhotographers([])
     setAdminMessage('Signed out.')
+  }
+
+  async function loadPhotographers() {
+    const { data, error: fnError } = await supabase.functions.invoke('manage-photographers', { body: { action: 'list' } })
+    if (fnError || data?.error) {
+      setAdminMessage(data?.error || fnError?.message || 'Could not load photographer accounts.')
+      return
+    }
+    setPhotographers(data?.photographers || [])
+  }
+
+  async function createPhotographer(eventObject) {
+    eventObject.preventDefault()
+    if (!selectedEvent) return setAdminMessage('Photographer အတွက် Event တစ်ခုကို အရင်ရွေးပါ။')
+    setPhotographerBusy(true)
+    const { data, error: fnError } = await supabase.functions.invoke('manage-photographers', {
+      body: { action: 'create', ...newPhotographer, event_id: selectedEvent }
+    })
+    setPhotographerBusy(false)
+    if (fnError || data?.error) return setAdminMessage(data?.error || fnError?.message || 'Account creation failed.')
+    setNewPhotographer({ display_name: '', email: '', password: '' })
+    setAdminMessage('Photographer account created. Username is the email address you entered.')
+    await loadPhotographers()
+  }
+
+  async function deletePhotographer(userId) {
+    if (!window.confirm('ဒီ Photographer ရဲ့ Login အကောင့်ကို ပိတ်ပြီး ဖျက်မှာ သေချာပါသလား?')) return
+    setPhotographerBusy(true)
+    const { data, error: fnError } = await supabase.functions.invoke('manage-photographers', { body: { action: 'delete', user_id: userId } })
+    setPhotographerBusy(false)
+    if (fnError || data?.error) return setAdminMessage(data?.error || fnError?.message || 'Could not remove account.')
+    setAdminMessage('Photographer account removed.')
+    await loadPhotographers()
   }
 
   async function createEvent(eventObject) {
@@ -479,6 +528,11 @@ function App() {
   }
 
   const isAdmin = session?.user?.app_metadata?.role === 'admin'
+  const isPhotographer = session?.user?.app_metadata?.role === 'photographer'
+
+  useEffect(() => {
+    if (isAdmin && adminOpen) loadPhotographers()
+  }, [isAdmin, adminOpen])
 
   return (
     <div className="app-shell">
@@ -610,14 +664,61 @@ function App() {
       {adminOpen && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setAdminOpen(false) }}>
         <div className="admin-modal">
           <div className="modal-header"><div><div className="eyebrow dark-eyebrow">EVENT MANAGEMENT</div><h2>Admin <em>studio.</em></h2></div><button className="icon-button" onClick={() => setAdminOpen(false)}><X/></button></div>
-          {!isConfigured ? <div className="alert">Configure Supabase first. See SETUP.md.</div> : !isAdmin ? <form className="admin-login" onSubmit={signIn}>
-            <p>Sign in with an admin account to manage marathon events and upload race photos.</p>
-            <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} required/></label>
+          {!isConfigured ? <div className="alert">Configure Supabase first. See SETUP.md.</div> : (!isAdmin && !isPhotographer) ? <form className="admin-login" onSubmit={signIn}>
+            <p>Sign in with your Admin or Photographer account. Photographer accounts can only upload to assigned events.</p>
+            <label>Username / Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} required/></label>
             <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} required/></label>
             <button className="primary-button" type="submit">Sign in <ArrowRight size={17}/></button>
             {adminMessage && <p className="admin-message">{adminMessage}</p>}
-          </form> : <div className="admin-content">
+          </form> : isPhotographer ? <div className="admin-content">
+            <div className="admin-welcome"><span><CheckCircle2 size={17}/> Photographer Upload Portal</span><button className="text-button" onClick={signOut}><LogOut size={15}/> Sign out</button></div>
+            <div className="admin-form upload-admin">
+              <h3><HardDrive size={18}/> Upload photos from Google Drive</h3>
+              <p className="admin-hint">သင့်အတွက် ခွင့်ပြုထားသော Event များကိုသာ ရွေးချယ်နိုင်ပါတယ်။ ဓာတ်ပုံတင်ခြင်းသာ လုပ်နိုင်ပြီး Event/Photo ဖျက်ခွင့် မရှိပါ။</p>
+              <label>Assigned event
+                <select value={selectedEvent} onChange={e => { setSelectedEvent(e.target.value); setDriveCheckpoint(null); setDriveProgress({ imported: 0, skipped: 0 }) }}>
+                  <option value="">Choose assigned event</option>
+                  {events.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+              <div className="drive-import-box">
+                <h4><HardDrive size={17}/> Google Drive Folder Import</h4>
+                <p>သင့် Google Drive Folder ကို Service Account email နဲ့ Viewer အဖြစ် Share လုပ်ထားပါ။</p>
+                <label className="drive-link-label">Google Drive folder link
+                  <input type="url" value={driveFolderLink} onChange={e => setDriveFolderLink(e.target.value)} placeholder="https://drive.google.com/drive/folders/…"/>
+                </label>
+                <button className="secondary-button" disabled={!selectedEvent || !driveFolderLink.trim() || driveImporting} onClick={importDriveFolder}>
+                  {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> {driveCheckpoint?.folderUrl === driveFolderLink.trim() ? 'Resume Drive Import' : 'Import photos from Drive'}</>}
+                </button>
+                {driveImporting && <button type="button" className="drive-pause-button" onClick={pauseDriveImport}><Pause size={17}/> Pause after this batch</button>}
+                {(driveImporting || driveCheckpoint) && <div className="drive-status-row">
+                  <div className="drive-progress-badge" role="status"><CheckCircle2 size={17}/><span><strong>Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}</strong>{driveCheckpoint && <small>Progress saved — safe to resume later</small>}</span></div>
+                  {driveCheckpoint && <button type="button" className="drive-clear-button" disabled={driveImporting} onClick={clearDriveCheckpoint}><X size={16}/> Clear saved progress</button>}
+                </div>}
+                <small>ဓာတ်ပုံများကို ၁၀ ပုံစီ တင်ပါမယ်။ Progress ကို အလိုအလျောက် သိမ်းထားပြီး နောက်မှ ဆက်လုပ်နိုင်ပါတယ်။</small>
+              </div>
+              {adminMessage && <p className="admin-message">{adminMessage}</p>}
+            </div>
+          </div> : <div className="admin-content">
             <div className="admin-welcome"><span><CheckCircle2 size={17}/> Signed in as admin</span><button className="text-button" onClick={signOut}><LogOut size={15}/> Sign out</button></div>
+            <div className="admin-form photographer-manager">
+              <h3><Camera size={18}/> Photographer Accounts</h3>
+              <p className="admin-hint">ဓာတ်ပုံဆရာတစ်ယောက်ချင်းစီအတွက် ကိုယ်ပိုင် Login ဖန်တီးပါ။ အကောင့်တစ်ခုစီကို လက်ရှိရွေးထားတဲ့ Event တစ်ခုနဲ့ ချိတ်ဆက်ပေးပါမယ်။</p>
+              <form onSubmit={createPhotographer}>
+                <label>Photographer name<input value={newPhotographer.display_name} onChange={e => setNewPhotographer(v => ({...v, display_name:e.target.value}))} placeholder="e.g. Photographer 1" required/></label>
+                <label>Username / Email<input type="email" value={newPhotographer.email} onChange={e => setNewPhotographer(v => ({...v, email:e.target.value}))} placeholder="photographer@example.com" required/></label>
+                <label>Temporary password<input type="password" minLength={8} value={newPhotographer.password} onChange={e => setNewPhotographer(v => ({...v, password:e.target.value}))} placeholder="At least 8 characters" required/></label>
+                <p className="admin-hint">Assigned event: <strong>{event?.name || 'Please select an event on the main page first.'}</strong></p>
+                <button className="primary-button" type="submit" disabled={photographerBusy || !selectedEvent}>{photographerBusy ? 'Please wait…' : 'Create Photographer Login'}</button>
+              </form>
+              <div className="photographer-list">
+                {photographers.map(person => <div className="photographer-row" key={person.user_id}>
+                  <span><strong>{person.display_name}</strong><small>{person.email}</small><small>{person.event_ids.map(id => events.find(ev => ev.id === id)?.name).filter(Boolean).join(', ') || 'No event assigned'}</small></span>
+                  <button type="button" className="bulk-delete-button" disabled={photographerBusy} onClick={() => deletePhotographer(person.user_id)}>Remove</button>
+                </div>)}
+                {!photographers.length && <p className="admin-hint">Photographer accounts မရှိသေးပါ။</p>}
+              </div>
+            </div>
             <form className="admin-form" onSubmit={createEvent}>
               <h3><CalendarDays size={18}/> Create a marathon event</h3>
               <label>Event name<input value={newEvent.name} onChange={e => setNewEvent(v => ({...v, name:e.target.value}))} placeholder="e.g. Osaka Marathon 2026" required/></label>

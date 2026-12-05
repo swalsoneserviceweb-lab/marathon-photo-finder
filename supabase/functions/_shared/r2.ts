@@ -13,6 +13,10 @@ export const r2 = new S3Client({
   region: "auto",
   endpoint: Deno.env.get("R2_ENDPOINT") || `https://${accountId}.r2.cloudflarestorage.com`,
   credentials: { accessKeyId, secretAccessKey },
+  // R2/S3 checksum handling can produce a signed 32-bit CRC value;
+  // only calculate/validate checksums when the operation explicitly requires it.
+  requestChecksumCalculation: "WHEN_REQUIRED",
+  responseChecksumValidation: "WHEN_REQUIRED",
 });
 
 export async function putPhoto(key: string, body: Uint8Array, contentType: string) {

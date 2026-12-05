@@ -41,10 +41,23 @@ function App() {
   const [deletingAllPhotos, setDeletingAllPhotos] = useState(false)
   const [deletingEvent, setDeletingEvent] = useState(false)
   const [driveProgress, setDriveProgress] = useState({ imported: 0, skipped: 0 })
+  const [driveCheckpoint, setDriveCheckpoint] = useState(null)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [downloadingMatches, setDownloadingMatches] = useState(false)
 
   const event = useMemo(() => events.find(item => item.id === selectedEvent), [events, selectedEvent])
+
+  useEffect(() => {
+    if (!selectedEvent) { setDriveCheckpoint(null); return }
+    try {
+      const saved = JSON.parse(localStorage.getItem(`stridesnap-drive-import:${selectedEvent}`) || "null")
+      setDriveCheckpoint(saved)
+      if (saved?.folderUrl) setDriveFolderLink(saved.folderUrl)
+      if (saved) setDriveProgress({ imported: saved.imported || 0, skipped: saved.skipped || 0 })
+    } catch {
+      setDriveCheckpoint(null)
+    }
+  }, [selectedEvent])
 
   useEffect(() => {
     if (!isConfigured) { setLoadingEvents(false); return }
@@ -277,13 +290,28 @@ function App() {
   }
 
   async function importDriveFolder() {
-    if (!event || !driveFolderLink.trim()) return
+    if (!event || !driveFolderLink.trim() || driveImporting) return
+    const storageKey = `stridesnap-drive-import:${event.id}`
+    let checkpoint = null
+    try { checkpoint = JSON.parse(localStorage.getItem(storageKey) || "null") } catch { checkpoint = null }
+    const sameFolder = checkpoint?.folderUrl === driveFolderLink.trim()
+    let pageToken = sameFolder ? checkpoint.pageToken || null : null
+    let imported = sameFolder ? Number(checkpoint.imported || 0) : 0
+    let skipped = sameFolder ? Number(checkpoint.skipped || 0) : 0
+    let batches = sameFolder ? Number(checkpoint.batches || 0) : 0
+
+    if (sameFolder && checkpoint.completed) {
+      localStorage.removeItem(storageKey)
+      checkpoint = null
+      pageToken = null
+      imported = 0
+      skipped = 0
+      batches = 0
+    }
+
     setDriveImporting(true)
-    setAdminMessage('Connecting to Google Drive…')
-    setDriveProgress({ imported: 0, skipped: 0 })
-    let pageToken = null
-    let imported = 0
-    let skipped = 0
+    setAdminMessage(pageToken ? 'Resuming Google Drive import…' : 'Connecting to Google Drive…')
+    setDriveProgress({ imported, skipped })
     try {
       do {
         const { data, error: importError } = await supabase.functions.invoke('drive-import', {
@@ -293,20 +321,45 @@ function App() {
         if (data?.error) throw new Error(data.error)
         imported += Number(data?.imported || 0)
         skipped += Number(data?.skipped || 0)
+        batches += 1
         pageToken = data?.next_page_token || null
+        const nextCheckpoint = {
+          folderUrl: driveFolderLink.trim(), pageToken, imported, skipped, batches,
+          completed: !pageToken, updatedAt: new Date().toISOString()
+        }
+        if (pageToken) localStorage.setItem(storageKey, JSON.stringify(nextCheckpoint))
+        else localStorage.removeItem(storageKey)
+        setDriveCheckpoint(pageToken ? nextCheckpoint : null)
         setDriveProgress({ imported, skipped })
-        setAdminMessage(`Importing from Google Drive… ${imported} added, ${skipped} skipped.`)
+        setAdminMessage(`Google Drive import… Batch ${batches}: ${imported} added, ${skipped} skipped. You can close this page; progress is saved after each batch.`)
       } while (pageToken)
-      setAdminMessage(`Google Drive import complete: ${imported} photo(s) added, ${skipped} skipped.`)
+
+      setAdminMessage(`Google Drive import complete: ${imported} photo(s) added, ${skipped} skipped across ${batches} batches.`)
       const { data } = await supabase.from('photos').select('id,event_id,storage_path,r2_object_key,mime_type,file_size,caption,created_at')
-        .eq('event_id', selectedEvent).order('created_at', { ascending: false })
+        .eq('event_id', event.id).order('created_at', { ascending: false })
       setPhotos(data || [])
-      setDriveFolderLink('')
+      setDriveCheckpoint(null)
     } catch (e) {
-      setAdminMessage(`Drive import stopped: ${e.message}`)
+      const saved = {
+        folderUrl: driveFolderLink.trim(), pageToken, imported, skipped, batches,
+        completed: false, updatedAt: new Date().toISOString()
+      }
+      localStorage.setItem(storageKey, JSON.stringify(saved))
+      setDriveCheckpoint(saved)
+      setDriveProgress({ imported, skipped })
+      setAdminMessage(`Drive import paused after ${imported} added and ${skipped} skipped. Press “Resume Drive Import” to continue. ${e.message || ''}`)
     } finally {
       setDriveImporting(false)
     }
+  }
+
+  function clearDriveCheckpoint() {
+    if (!event) return
+    if (!window.confirm('Saved Google Drive import progress ကို ဖျက်ပြီး အစမှ ပြန်စမလား?')) return
+    localStorage.removeItem(`stridesnap-drive-import:${event.id}`)
+    setDriveCheckpoint(null)
+    setDriveProgress({ imported: 0, skipped: 0 })
+    setAdminMessage('Saved import progress cleared. The next import will start from the beginning; already imported photos will be skipped automatically.')
   }
 
   async function deletePhoto(photo) {
@@ -584,10 +637,11 @@ function App() {
                   <input type="url" value={driveFolderLink} onChange={e => setDriveFolderLink(e.target.value)} placeholder="https://drive.google.com/drive/folders/…"/>
                 </label>
                 <button className="secondary-button" disabled={!event || !driveFolderLink.trim() || driveImporting} onClick={importDriveFolder}>
-                  {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> Import photos from Drive</>}
+                  {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> {driveCheckpoint?.folderUrl === driveFolderLink.trim() ? 'Resume Drive Import' : 'Import photos from Drive'}</>}
                 </button>
-                {driveImporting && <p className="drive-progress">Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}</p>}
-                <small>Manual Upload ကိုလည်း အောက်ပါအတိုင်း ဆက်သုံးနိုင်ပါတယ်။ Drive link က folder link ဖြစ်ရပါမယ်။</small>
+                {(driveImporting || driveCheckpoint) && <p className="drive-progress">Imported: {driveProgress.imported} · Skipped: {driveProgress.skipped}{driveCheckpoint ? ' · Progress saved — safe to resume later' : ''}</p>}
+                {driveCheckpoint && <button type="button" className="text-button" disabled={driveImporting} onClick={clearDriveCheckpoint}>Clear saved progress</button>}
+                <small>Large folders are imported in small batches of 10 photos. Progress is saved after each batch, so you can close the page and resume later using the same event and folder link. Existing Drive photos are automatically skipped.</small>
               </div>
               {event && <div className="event-delete-box">
                 <p><strong>Danger zone — Delete Event</strong></p>

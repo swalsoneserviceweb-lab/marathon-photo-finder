@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, ArrowRight, CalendarDays, Camera, CheckCircle2, Download, Images, LockKeyhole, LogOut,
   Menu, Search, ShieldCheck, Sparkles, Upload, X, HardDrive, FolderInput, CircleHelp, ChevronDown,
-  Link2
+  Link2, Pause
 } from 'lucide-react'
 import JSZip from 'jszip'
 import { isConfigured, supabase } from './supabase'
@@ -651,7 +651,7 @@ function App() {
                 <button className="secondary-button" disabled={!event || !driveFolderLink.trim() || driveImporting} onClick={importDriveFolder}>
                   {driveImporting ? <><span className="spinner dark-spinner"/> Importing…</> : <><FolderInput size={17}/> {driveCheckpoint?.folderUrl === driveFolderLink.trim() ? 'Resume Drive Import' : 'Import photos from Drive'}</>}
                 </button>
-                {driveImporting && <button type="button" className="text-button" onClick={pauseDriveImport}>Pause after this batch</button>}
+                {driveImporting && <button type="button" className="drive-pause-button" onClick={pauseDriveImport}><Pause size={17}/> Pause after this batch</button>}
                 {(driveImporting || driveCheckpoint) && <div className="drive-status-row">
                   <div className="drive-progress-badge" role="status">
                     <CheckCircle2 size={17}/>

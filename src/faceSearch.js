@@ -7,7 +7,7 @@ let loadingPromise
 const DB_NAME = 'marathon-photo-finder-face-cache'
 const DB_VERSION = 1
 const STORE_NAME = 'descriptors'
-const CACHE_PREFIX = 'face-descriptor-v1:'
+const CACHE_PREFIX = 'face-descriptor-v2:'
 
 let dbPromise
 
@@ -253,19 +253,42 @@ export async function loadFaceModels(onStatus = () => {}) {
   await loadingPromise
 }
 
-async function descriptorsFromImage(imageUrl, isSelfie = false) {
-  const img = await faceapi.fetchImage(imageUrl)
-  const options = new faceapi.TinyFaceDetectorOptions({
-    inputSize: isSelfie ? 416 : 608,
-    scoreThreshold: isSelfie ? 0.35 : 0.20
-  })
-
-  const detections = await faceapi
-    .detectAllFaces(img, options)
+async function detectImageFaces(image, inputSize, scoreThreshold) {
+  const options = new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold })
+  return faceapi
+    .detectAllFaces(image, options)
     .withFaceLandmarks()
     .withFaceDescriptors()
+}
 
-  return detections.map(item => item.descriptor)
+/**
+ * Adaptive detection:
+ * - Keep the proven 416/0.35 selfie and 608/0.20 race-photo settings as the
+ *   first pass.
+ * - If no face is found, retry at a larger input size and lower threshold.
+ * This improves the chance of finding small/distant faces without making
+ * every photo pay the cost of a second detector pass.
+ */
+async function descriptorsFromImage(imageUrl, isSelfie = false) {
+  const img = await faceapi.fetchImage(imageUrl)
+
+  const primary = await detectImageFaces(
+    img,
+    isSelfie ? 416 : 608,
+    isSelfie ? 0.35 : 0.20
+  )
+
+  if (primary.length > 0) {
+    return primary.map(item => item.descriptor)
+  }
+
+  const fallback = await detectImageFaces(
+    img,
+    isSelfie ? 608 : 768,
+    isSelfie ? 0.20 : 0.15
+  )
+
+  return fallback.map(item => item.descriptor)
 }
 
 export async function getSelfieDescriptor(file) {
